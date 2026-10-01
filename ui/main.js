@@ -2634,6 +2634,8 @@ async function handleBrowse() {
 }
 
 async function checkForUpdates() {
+    // VelocityRL Safe: no update channel; upstream releases would replace this build.
+    return;
 
     try {
         const version = await invoke('check_for_updates');

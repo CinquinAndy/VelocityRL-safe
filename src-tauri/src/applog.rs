@@ -257,7 +257,6 @@ fn install_panic_hook() {
     }
 
     std::panic::set_hook(Box::new(|info| {
-        crate::psynet::kill_proxy_on_exit();
         write_panic_crash(info);
         if let Ok(g) = PREVIOUS_HOOK.lock() {
             if let Some(ref prev) = *g {
@@ -320,12 +319,10 @@ pub fn on_run_event(_app: &AppHandle, ev: &RunEvent) {
     match ev {
         RunEvent::ExitRequested { .. } => {
             mark_clean_exit();
-            crate::psynet::kill_proxy_on_exit();
         }
         RunEvent::Exit => {
 
             mark_clean_exit();
-            crate::psynet::kill_proxy_on_exit();
         }
         _ => {}
     }

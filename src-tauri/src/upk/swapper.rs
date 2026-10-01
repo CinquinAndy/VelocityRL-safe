@@ -256,9 +256,16 @@ pub fn painted_package_candidates(asset_package: &str, paint_id: i32) -> Vec<Str
 /// Resolves a raw package string (e.g. "Wheel_SoccerBall", "Wheel_SoccerBall.upk", "Wheel_SoccerBall_SF.upk")
 /// to the actual file path and canonical file name inside CookedPCConsole.
 /// Handles missing .upk extensions, missing _SF companions, and case differences on disk.
+/// VelocityRL Safe: a package name is a bare file name inside CookedPCConsole. Anything carrying a
+/// path separator, a drive prefix or `..` could point outside the game directory and is refused.
+pub fn is_safe_package_name(name: &str) -> bool {
+    let n = name.trim();
+    !n.is_empty() && !n.contains(['/', '\\', ':']) && !n.contains("..")
+}
+
 pub fn resolve_package_path(game_dir: &Path, raw_pkg: &str) -> Option<(PathBuf, String)> {
     let trimmed = raw_pkg.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || !is_safe_package_name(trimmed) {
         return None;
     }
 

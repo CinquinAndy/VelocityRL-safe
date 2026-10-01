@@ -182,16 +182,7 @@ pub async fn save_preset(
     let mut active_map_id = None;
 
     if preset_maps.is_empty() {
-        if let Some(inst) = crate::workshop::read_installed(&app) {
-            preset_maps.push(PresetMapEntry {
-                id: inst.map_id.clone(),
-                name: inst.map_name.clone(),
-                download_url: None,
-                thumbnail_url: inst.thumbnail_url.clone(),
-                source_path: inst.source_path.clone(),
-            });
-            active_map_id = Some(inst.map_id);
-        }
+        // VelocityRL Safe: no workshop map support
     } else {
         active_map_id = preset_maps.first().map(|m| m.id.clone());
     }
@@ -284,20 +275,6 @@ pub async fn apply_preset(app: tauri::AppHandle, id: String) -> Result<Vec<Strin
         crate::save_swaps(&app, &preset.swaps);
         if let Err(e) = crate::sync_all_swaps_to_tagame(&app, &cooked, &preset.swaps).await {
             return Err(format!("Failed to apply preset swaps: {e}"));
-        }
-    }
-
-    let target_map_id = preset.active_map_id.as_ref().or_else(|| preset.maps.first().map(|m| &m.id));
-    if let Some(id) = target_map_id {
-        if let Ok(lib) = crate::workshop::workshop_get_map_library(app.clone()) {
-            if let Some(entry) = lib.iter().find(|e| &e.name == id || e.path.contains(id) || preset.maps.iter().any(|m| &m.id == id && m.name == e.name)) {
-                if std::path::Path::new(&entry.path).is_file() {
-                    match crate::workshop::workshop_install_from_library(app.clone(), entry.path.clone()).await {
-                        Ok(inst) => results.push(format!("OK  Loaded map: {}", inst.map_name)),
-                        Err(e) => results.push(format!("FAIL  Map: {e}")),
-                    }
-                }
-            }
         }
     }
 
@@ -594,116 +571,6 @@ pub async fn import_preset_code(
     save_preset_file(&app, &f);
     append_history(&app, "preset_save", &swaps, "imported preset from code");
     Ok(preset)
-}
-
-#[tauri::command]
-pub async fn preset_download_missing_maps(
-    app: tauri::AppHandle,
-    maps: Vec<PresetMapEntry>,
-) -> Result<Vec<String>, String> {
-    use tauri::Emitter;
-    let mut results = Vec::new();
-    let library = crate::workshop::workshop_get_map_library(app.clone()).unwrap_or_default();
-
-    for (i, m) in maps.iter().enumerate() {
-        let already = library.iter().any(|entry| {
-            entry.name.eq_ignore_ascii_case(&m.name)
-                || (m.download_url.is_some() && entry.source_url == m.download_url)
-                || (!m.id.is_empty() && entry.path.contains(&m.id) && std::path::Path::new(&entry.path).is_file())
-        });
-        if already {
-            results.push(format!("ALREADY  {}", m.name));
-            continue;
-        }
-
-        let _ = app.emit("preset-map-download-progress", serde_json::json!({
-            "map_name": &m.name,
-            "index": i + 1,
-            "total": maps.len(),
-            "status": "downloading"
-        }));
-
-        if let Some(ref url) = m.download_url {
-            let u_lower = url.to_lowercase();
-            if u_lower.contains(".zip") || u_lower.contains("bakkesplugins.com") {
-                match crate::workshop::workshop_import_bakkes_zip(app.clone(), url.clone()).await {
-                    Ok(_) => {
-                        results.push(format!("OK  {}", m.name));
-                        continue;
-                    }
-                    Err(e) => {
-                        crate::applog::event(&format!("preset: import bakkes zip failed for {}: {e}", m.name));
-                    }
-                }
-            } else if u_lower.ends_with(".upk") || u_lower.ends_with(".udk") {
-                match download_and_save_map_package(&app, url, &m.name).await {
-                    Ok(_) => {
-                        results.push(format!("OK  {}", m.name));
-                        continue;
-                    }
-                    Err(e) => {
-                        crate::applog::event(&format!("preset: download upk failed for {}: {e}", m.name));
-                    }
-                }
-            }
-        }
-
-        if !m.id.is_empty() && m.id.chars().all(|c| c.is_ascii_digit()) {
-            let api_url = format!("https://api.velocityrl.tech/v2/rl/workshop/maps/{}/download", m.id);
-            match download_and_save_map_package(&app, &api_url, &m.name).await {
-                Ok(_) => {
-                    results.push(format!("OK  {}", m.name));
-                    continue;
-                }
-                Err(e) => {
-                    crate::applog::event(&format!("preset: download api map failed for {}: {e}", m.name));
-                }
-            }
-        }
-
-        results.push(format!("SKIP  {} (no download source)", m.name));
-    }
-
-    Ok(results)
-}
-
-async fn download_and_save_map_package(
-    app: &tauri::AppHandle,
-    url: &str,
-    map_name: &str,
-) -> Result<(), String> {
-    let client = reqwest::Client::builder()
-        .user_agent(crate::app_user_agent())
-        .timeout(std::time::Duration::from_secs(300))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let resp = client.get(url).send().await.map_err(|e| format!("network: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status().as_u16()));
-    }
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.len() < 1 << 16 {
-        return Err("downloaded package too small".into());
-    }
-    let cache_dir = app.path().app_config_dir().map_err(|e| e.to_string())?.join("map_cache").join("maps");
-    let _ = fs::create_dir_all(&cache_dir);
-    let safe_name = crate::workshop::sanitize_map_name(&format!("{map_name}.upk"));
-    let dest = cache_dir.join(&safe_name);
-    fs::write(&dest, &bytes).map_err(|e| format!("write: {e}"))?;
-
-    let mut lib = crate::workshop::workshop_get_map_library(app.clone()).unwrap_or_default();
-    let path_str = dest.to_string_lossy().to_string();
-    if !lib.iter().any(|e| e.path == path_str) {
-        lib.push(crate::workshop::CustomMapEntry {
-            name: map_name.to_string(),
-            path: path_str,
-            source_url: Some(url.to_string()),
-            added_at: crate::now_iso8601_utc(),
-            thumbnail_url: None,
-        });
-        crate::workshop::save_map_library(app, &lib);
-    }
-    Ok(())
 }
 
 #[tauri::command]

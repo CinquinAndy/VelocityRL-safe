@@ -1,3 +1,35 @@
+# VelocityRL Safe
+
+A trimmed build of [VelocityRL](https://github.com/bitsfdb/VelocityRL) (GPL-3.0) that keeps only the
+local item swapper (item swaps, TAGame swaps, extra paint palette, presets) and removes everything
+that touched the network or the system's trust settings.
+
+**Removed**
+
+- The PsyNet MITM proxy (titles, fake ranks, name/credit/camera/logo/MOTD spoofing, live tracker).
+- The VelocityRL root CA and the leaf certificates upstream installs into the Windows Root store,
+  including a `*.epicgames.com` / `accounts.epicgames.com` / hCaptcha / Arkose certificate whose
+  private key is published in the upstream repository.
+- Every `hosts` file edit, the PAC system proxy, and the registry changes that turn off
+  certificate revocation checks.
+- The auto-updater (it would replace this build with upstream binaries), remote feature flags
+  (upstream could disable builds remotely), and the remote diagnostic endpoint.
+- Workshop map downloads.
+
+**Added**
+
+- `cleanup-legacy.ps1`, run by the installer and the uninstaller, which removes what an upstream
+  install may have left: VelocityRL certificates and CRLs, CA bundle entries, hosts redirections,
+  the PAC proxy, disabled revocation checks, the upstream startup task.
+- Package names from the downloaded item catalog are rejected if they could escape the game folder.
+- A strict Content Security Policy: the UI cannot fetch remote data.
+
+The installer is built only by `.github/workflows/build-safe.yml` on a GitHub-hosted runner, with no
+secrets; its SHA-256 is printed in the run summary. Swapping game files can still violate Epic /
+Psyonix terms; use at your own risk.
+
+---
+
 # VelocityRL
 
 The all-in-one customization app for Rocket League. Swap items, show off ranks, play community maps, track your matches — all client-side, all in one clean app.

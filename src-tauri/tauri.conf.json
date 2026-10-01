@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VelocityRL",
+  "productName": "VelocityRL Safe",
   "version": "2.1.0",
-  "identifier": "com.velocityrl.app",
+  "identifier": "com.velocityrl.safe",
   "build": {
     "frontendDist": "../ui",
     "beforeBuildCommand": "echo build"
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "VelocityRL",
+        "title": "VelocityRL Safe",
         "width": 1100,
         "height": 780,
         "minWidth": 800,
@@ -25,14 +25,16 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: asset: http://asset.localhost https:; media-src 'self' data: blob: asset: http://asset.localhost; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'"
     },
     "withGlobalTauri": true
   },
   "bundle": {
     "active": true,
-    "targets": "all",
-    "createUpdaterArtifacts": true,
+    "targets": [
+      "nsis"
+    ],
+    "createUpdaterArtifacts": false,
     "windows": {
       "nsis": {
         "installMode": "perMachine",
@@ -50,14 +52,7 @@
     "resources": {
       "../resources/items.json": "items.json",
       "../resources/titles.json": "titles.json",
-      "resources/certs/velocityrl_ca.crt": "psynet_proxy/velocityrl_ca.crt",
-      "resources/certs/velocityrl.crl": "psynet_proxy/velocityrl.crl",
-      "resources/certs/leaf_config.psynet.gg.crt": "psynet_proxy/leaf_config.psynet.gg.crt",
-      "resources/certs/leaf_config.psynet.gg.key": "psynet_proxy/leaf_config.psynet.gg.key",
-      "resources/certs/leaf_ws.rlpp.psynet.gg.crt": "psynet_proxy/leaf_ws.rlpp.psynet.gg.crt",
-      "resources/certs/leaf_ws.rlpp.psynet.gg.key": "psynet_proxy/leaf_ws.rlpp.psynet.gg.key",
-      "resources/certs/leaf_epic.crt": "psynet_proxy/leaf_epic.crt",
-      "resources/certs/leaf_epic.key": "psynet_proxy/leaf_epic.key"
+      "resources/cleanup-legacy.ps1": "cleanup-legacy.ps1"
     },
     "android": {
       "debugApplicationIdSuffix": ".debug"
@@ -65,14 +60,7 @@
   },
   "plugins": {
     "shell": {
-      "open": "^https://(discord\\.gg|github\\.com|velocityrl\\.tech)"
-    },
-    "updater": {
-      "endpoints": [
-        "https://api.velocityrl.tech/latest.json"
-      ],
-      "dialog": false,
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEwQTUyMzU4MUMwMTI1RDEKUldUUkpRRWNXQ09sb1A2K3BDRkhIVkRVMDMyUGVTQUdoQ2c0WUlMcDNUNXFNMW5tOGFHWTRPTHgK"
+      "open": "^https://github\\.com/"
     }
   }
 }

@@ -15,12 +15,9 @@ mod applog;
 mod integrity;
 mod jobobject;
 mod presets;
-pub mod psynet;
+mod disabled;
 pub mod upk;
-pub mod workshop;
-pub mod tracker;
 mod winprobe;
-pub mod proxy;
 pub mod features;
 
 
@@ -421,36 +418,6 @@ fn set_cached_items(lang_id: u32, items: Vec<Item>) {
     }
 }
 
-const DIAGNOSTIC_URL: Option<&str> = option_env!("DIAGNOSTIC_URL");
-const DIAGNOSTIC_SECRET: Option<&str> = option_env!("DIAGNOSTIC_SECRET");
-
-async fn send_diagnostic(mut payload: serde_json::Value) {
-    let (Some(url), Some(secret)) = (DIAGNOSTIC_URL, DIAGNOSTIC_SECRET) else { return };
-    if let Some(obj) = payload.as_object_mut() {
-        obj.entry("version").or_insert_with(|| json!(env!("CARGO_PKG_VERSION")));
-        obj.entry("os").or_insert_with(|| json!(std::env::consts::OS));
-        obj.entry("arch").or_insert_with(|| json!(std::env::consts::ARCH));
-        obj.entry("timestamp").or_insert_with(|| {
-            let ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            json!(ts)
-        });
-    }
-    let client = reqwest::Client::builder()
-        .user_agent(app_user_agent())
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .unwrap_or_default();
-    let _ = client
-        .post(url)
-        .header("Authorization", format!("Bearer {}", secret))
-        .json(&payload)
-        .send()
-        .await;
-}
-
 fn populate_thumbnails(items: &mut [Item]) {
     const THUMB_BASE: &str = "https://api.velocityrl.tech/thumbnails/";
     for item in items.iter_mut() {
@@ -581,7 +548,10 @@ async fn parse_items_slice(bytes: Vec<u8>) -> Result<Vec<Item>, String> {
 
         let mut items: Vec<Item> = array_val
             .iter()
-            .filter_map(|val| serde_json::from_value(val.clone()).ok())
+            .filter_map(|val| serde_json::from_value::<Item>(val.clone()).ok())
+            // VelocityRL Safe: catalog entries come from the network; drop any whose package name
+            // could escape the game directory.
+            .filter(|it| it.asset_package.is_empty() || upk::swapper::is_safe_package_name(&it.asset_package))
             .collect();
 
         if items.is_empty() && !array_val.is_empty() {
@@ -897,7 +867,7 @@ fn get_ebwebview_cache_dirs(app: &tauri::AppHandle) -> Vec<PathBuf> {
         roots.push(p.join("EBWebView"));
     }
     if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        roots.push(PathBuf::from(local_appdata).join("com.velocityrl.app").join("EBWebView"));
+        roots.push(PathBuf::from(local_appdata).join("com.velocityrl.safe").join("EBWebView"));
     }
     roots.sort();
     roots.dedup();
@@ -1113,7 +1083,7 @@ async fn get_config(app: tauri::AppHandle) -> Result<Config, String> {
 }
 
 #[cfg(windows)]
-const STARTUP_TASK_NAME: &str = "VelocityRL";
+const STARTUP_TASK_NAME: &str = "VelocityRL Safe";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -1390,7 +1360,6 @@ async fn apply_rich_palette(app: tauri::AppHandle) -> Result<upk::PaletteStatus,
     let rl_fp = integrity::rl_update_fingerprint_for(Path::new(&cooked));
     integrity::mark_palette_on_with_rl(&mut state, &st.fingerprint, &rl_fp);
     save_integrity(&app, &state)?;
-    let _ = psynet::merge_palette_spoof(true);
 
     let swaps = load_swaps(&app);
     if let Ok(cooked_path) = upk::palette::resolve_cooked_dir(Path::new(&config.game_dir)) {
@@ -1411,7 +1380,6 @@ async fn restore_rich_palette(app: tauri::AppHandle) -> Result<upk::PaletteStatu
     let mut state = load_integrity(&app);
     integrity::mark_palette_off(&mut state);
     save_integrity(&app, &state)?;
-    let _ = psynet::merge_palette_spoof(false);
 
     let swaps = load_swaps(&app);
     if let Ok(cooked_path) = upk::palette::resolve_cooked_dir(Path::new(&config.game_dir)) {
@@ -1815,8 +1783,7 @@ fn copy_to_clipboard(text: String) -> Result<(), String> {
 
 #[tauri::command]
 fn force_exit(_app: tauri::AppHandle) {
-    applog::event("exit: force_exit invoked — killing proxy and exiting process");
-    psynet::kill_proxy_on_exit();
+    applog::event("exit: force_exit invoked — exiting process");
     std::process::exit(0);
 }
 
@@ -1880,10 +1847,6 @@ async fn sync_palette_psynet_config(app: tauri::AppHandle) -> Result<(), String>
             state.palette_fingerprint.clear();
         }
         let _ = save_integrity(&app, &state);
-    }
-    let enabled = psynet::merge_palette_spoof(applied).is_ok();
-    if enabled {
-        applog::event(&format!("psynet: palette_spoof synced -> {applied}"));
     }
     Ok(())
 }
@@ -2582,20 +2545,6 @@ async fn export_diagnostics(app: tauri::AppHandle) -> Result<String, String> {
         }
     }
 
-    if let Ok(cfg) = psynet::get_psynet_config_json().await {
-        if zip.start_file("psynet_config.json", opts).is_ok() {
-            let _ = zip.write_all(cfg.as_bytes());
-        }
-    }
-    if let Ok(dir) = psynet::resolve_proxy_dir_for_diag() {
-        if zip.start_file("proxy_dir.txt", opts).is_ok() {
-            let _ = zip.write_all(dir.to_string_lossy().as_bytes());
-        }
-        for log_name in ["psynet_proxy.log", "start_from_app.log", "real_skill.json"] {
-            let log_file = dir.join(log_name);
-            add_file(&mut zip, &format!("proxy/{log_name}"), &log_file);
-        }
-    }
     if let Ok(info) = applog::get_debug_info(app.clone()) {
         let mut sys = String::new();
         for (k, v) in &info {
@@ -2609,13 +2558,6 @@ async fn export_diagnostics(app: tauri::AppHandle) -> Result<String, String> {
         ));
         if zip.start_file("system.txt", opts).is_ok() {
             let _ = zip.write_all(sys.as_bytes());
-        }
-    }
-
-    let health = psynet::verify_config_psynet_live().await;
-    if let Ok(h_json) = serde_json::to_string_pretty(&health) {
-        if zip.start_file("config_psynet_health.json", opts).is_ok() {
-            let _ = zip.write_all(h_json.as_bytes());
         }
     }
 
@@ -2638,18 +2580,6 @@ async fn export_diagnostics(app: tauri::AppHandle) -> Result<String, String> {
     Ok(path_str)
 }
 
-#[tauri::command]
-async fn report_diagnostic(payload: serde_json::Value) -> Result<(), String> {
-    applog::event(&format!(
-        "frontend diagnostic: event={} context={} message={}",
-        payload.get("event").and_then(|v| v.as_str()).unwrap_or(""),
-        payload.get("context").and_then(|v| v.as_str()).unwrap_or(""),
-        payload.get("message").and_then(|v| v.as_str()).unwrap_or("")
-    ));
-    send_diagnostic(payload).await;
-    Ok(())
-}
-
 #[derive(Serialize, Clone)]
 struct DetectedInstall {
     label: String,
@@ -2668,7 +2598,7 @@ async fn detect_game_dir() -> Result<Vec<DetectedInstall>, String> {
 
     #[cfg(target_os = "windows")]
     {
-        if let Some((_, pid)) = crate::psynet::rocket_league_process() {
+        if let Some((_, pid)) = crate::winprobe::find_process_any(&["RocketLeague.exe"]).map(|(pid, name)| (name, pid)) {
             if let Some(exe_path) = crate::winprobe::process_path(pid) {
                 if let Ok(cooked) = upk::palette::resolve_cooked_dir(&exe_path) {
                     add_unique(&mut results, "Running Rocket League", cooked.to_string_lossy().into_owned());
@@ -2847,65 +2777,6 @@ fn get_build_info() -> BuildInfo {
     }
 }
 
-#[tauri::command]
-async fn check_for_updates(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    use tauri_plugin_updater::UpdaterExt;
-
-    let updater = match app.updater_builder().build() {
-        Ok(u) => u,
-        Err(e) => {
-            applog::event(&format!("updater: builder failed (ignored): {e}"));
-            return Ok(None);
-        }
-    };
-    match updater.check().await {
-        Ok(Some(update)) => {
-            applog::event(&format!("updater: update available v{}", update.version));
-            Ok(Some(update.version))
-        }
-        Ok(None) => {
-            applog::event("updater: no update available");
-            Ok(None)
-        }
-        Err(e) => {
-            applog::event(&format!("updater: check failed (ignored): {e}"));
-            Ok(None)
-        }
-    }
-}
-
-#[tauri::command]
-async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
-    use tauri_plugin_updater::UpdaterExt;
-    let updater = app.updater_builder().build().map_err(|e| e.to_string())?;
-    match updater.check().await {
-        Ok(Some(update)) => {
-            applog::event(&format!("updater: downloading v{}", update.version));
-            update
-                .download_and_install(
-                    |_chunk, _total| {},
-                    || {},
-                )
-                .await
-                .map_err(|e| {
-                    applog::event(&format!("updater: install failed: {e}"));
-                    e.to_string()
-                })?;
-
-            applog::event("updater: install finished");
-            Ok(())
-        }
-        Ok(None) => {
-            applog::event("updater: install skipped (no update)");
-            Ok(())
-        }
-        Err(e) => {
-            applog::event(&format!("updater: install check failed: {e}"));
-            Err(e.to_string())
-        }
-    }
-}
-
 fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let cfg = app
         .config()
@@ -2920,7 +2791,6 @@ fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>
     for attempt in 1u32..=6 {
         match tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?
             .focused(true)
-            .on_download(workshop::bakkes_download_interceptor())
             .build()
         {
             Ok(win) => {
@@ -2994,72 +2864,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(psynet::PsyNetState::default())
         .setup(|app| {
-            let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
             let dir = applog::init(app.handle());
             perform_startup_cache_maintenance(app.handle());
             let (_data_dir, _) = get_catalog_dirs(app.handle());
-            psynet::ensure_wininet_revocation_disabled();
-            #[cfg(windows)]
-            let _ = psynet::revert_config_hosts();
-            psynet::set_system_proxy_enabled(false);
-
-            if let Ok(exe) = std::env::current_exe() {
-                let pid = std::process::id();
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    const CREATE_NO_WINDOW: u32 = 0x08000000;
-                    let _ = std::process::Command::new(&exe)
-                        .args(["--watchdog", &pid.to_string()])
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .spawn();
-                }
-                #[cfg(not(windows))]
-                {
-                    let _ = std::process::Command::new(&exe)
-                        .args(["--watchdog", &pid.to_string()])
-                        .spawn();
-                }
-            }
 
             let _ = ctrlc::set_handler(move || {
-                crate::proxy::stop_native_proxy(true);
-                psynet::set_system_proxy_enabled(false);
-                let _ = psynet::revert_config_hosts();
                 std::process::exit(0);
             });
 
-            let orig_panic_hook = std::panic::take_hook();
-            std::panic::set_hook(Box::new(move |info| {
-                crate::proxy::stop_native_proxy(true);
-                psynet::set_system_proxy_enabled(false);
-                let _ = psynet::revert_config_hosts();
-                orig_panic_hook(info);
-            }));
-
-            psynet::install_user_ca_direct();
-            let ca_ok_at_startup = psynet::is_ca_installed();
-            applog::event(&format!(
-                "startup: system CA installed={ca_ok_at_startup} hosts={}",
-                psynet::config_hosts_complete_pub()
-            ));
-            #[cfg(windows)]
-            if !ca_ok_at_startup {
-                applog::event("startup: system CA missing — triggering background install");
-                std::thread::spawn(|| {
-                    psynet::install_ca_and_crl_elevated();
-                });
-            }
             create_main_window(app)?;
-            let tracker_state = tracker::init(app.handle());
-            app.manage(tracker_state);
-
-            let _ = tracker::create_overlay_window(app);
-
-            psynet::load_proxy_dir_override(app.handle());
 
             let mut integrity = load_integrity(app.handle());
             let app_handle = app.handle().clone();
@@ -3105,7 +2919,7 @@ pub fn run() {
             } else {
                 integrity.palette_active
             };
-            let _ = psynet::merge_palette_spoof(applied);
+            let _ = applied;
 
             applog::event(&format!(
                 "app setup complete; build {} (v{}, hash {}) logs at {}",
@@ -3121,101 +2935,6 @@ pub fn run() {
                 maybe_refresh_catalog_by_ttl(ttl_app).await;
             });
 
-            std::thread::spawn(|| {
-                if let Ok(()) = ctrlc::set_handler(|| {
-                    psynet::kill_proxy_on_exit();
-                    std::process::exit(0);
-                }) {}
-            });
-            std::thread::spawn(|| {
-                tauri::async_runtime::spawn(async {
-                    let _ = psynet::clear_rocket_league_cache();
-                    if crate::proxy::is_proxy_running() {
-                        applog::event("psynet: proxy already running at boot");
-                        return;
-                    }
-                    if let Some(pid) = crate::winprobe::loopback_443_owner() {
-                        if pid != std::process::id() {
-                            let name = crate::winprobe::process_name(pid).unwrap_or_else(|| "unknown".to_string());
-                            if name.eq_ignore_ascii_case("velocity-rl.exe")
-                                || name.eq_ignore_ascii_case("velocityrl.exe")
-                                || name.eq_ignore_ascii_case("velocity-rl")
-                                || name.eq_ignore_ascii_case("velocityrl")
-                                || name.eq_ignore_ascii_case("psynet_proxy.exe")
-                                || name.eq_ignore_ascii_case("mitmproxy.exe")
-                            {
-                                applog::event(&format!(
-                                    "psynet: boot terminating stale process ({name}, PID {pid}) on :443"
-                                ));
-                                crate::winprobe::terminate_process(pid);
-                                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
-                            }
-                        }
-                    }
-                    psynet::clean_system_proxy();
-                    let active_cfg = psynet::load_active_spoof_from_disk();
-                    if let Some(ref cfg) = active_cfg {
-                        crate::proxy::set_spoof_config(cfg.clone()).await;
-                    }
-                    psynet::ensure_wininet_revocation_disabled();
-                    psynet::install_user_ca_direct();
-                    match crate::proxy::start_native_proxy().await {
-                        Ok(()) => {
-                            applog::event("psynet: native proxy auto-started on port 443");
-                            if let Some(cfg) = &active_cfg {
-                                if cfg.name_spoof.as_ref().map(|n| n.enabled).unwrap_or(false) {
-                                    psynet::set_system_proxy_enabled(true);
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            applog::event(&format!("psynet: proxy auto-start failed: {e}"));
-                            psynet::clean_system_proxy();
-                            let _ = psynet::revert_config_hosts();
-                            return;
-                        }
-                    }
-                    match crate::proxy::start_ws_broker().await {
-                        Ok(port) => applog::event(&format!(
-                            "psynet: WS broker auto-started on 127.0.0.1:{port}"
-                        )),
-                        Err(e) => {
-                            applog::event(&format!(
-                                "psynet: WS broker auto-start failed — stopping proxy: {e}"
-                            ));
-                            crate::proxy::stop_native_proxy(true);
-                            let _ = psynet::revert_config_hosts();
-                            return;
-                        }
-                    }
-                    if let Err(e) = crate::proxy::verify_proxy_loopback_health().await {
-                        applog::event(&format!(
-                            "psynet: boot loopback health probe failed — stopping proxy: {e}"
-                        ));
-                        crate::proxy::stop_native_proxy(true);
-                        let _ = psynet::revert_config_hosts();
-                        return;
-                    }
-                    match psynet::ensure_config_hosts() {
-                        Ok(true) => {
-                            applog::event("psynet: boot hosts already set (config.psynet.gg)")
-                        }
-                        Ok(false) => applog::event("psynet: boot hosts added config.psynet.gg"),
-                        Err(e) => {
-                            applog::event(&format!(
-                                "psynet: boot hosts failed after listen — stopping proxy: {e}"
-                            ));
-                            crate::proxy::stop_native_proxy(true);
-                            let _ = psynet::revert_config_hosts();
-                            return;
-                        }
-                    }
-                    let health = psynet::verify_config_psynet_live().await;
-                    if !health.ok {
-                    }
-                });
-            });
-
             let tray_icon = app_handle
                 .default_window_icon()
                 .cloned()
@@ -3225,13 +2944,13 @@ pub fn run() {
 
             if let Some(icon) = tray_icon {
                 if let (Ok(show_item), Ok(quit_item)) = (
-                    tauri::menu::MenuItemBuilder::with_id("show", "Show VelocityRL").build(&app_handle),
-                    tauri::menu::MenuItemBuilder::with_id("quit", "Exit VelocityRL").build(&app_handle),
+                    tauri::menu::MenuItemBuilder::with_id("show", "Show VelocityRL Safe").build(&app_handle),
+                    tauri::menu::MenuItemBuilder::with_id("quit", "Exit VelocityRL Safe").build(&app_handle),
                 ) {
                     if let Ok(menu) = tauri::menu::MenuBuilder::new(&app_handle).items(&[&show_item, &quit_item]).build() {
                         let _ = tauri::tray::TrayIconBuilder::new()
                             .icon(icon)
-                            .tooltip("VelocityRL")
+                            .tooltip("VelocityRL Safe")
                             .menu(&menu)
                             .show_menu_on_left_click(false)
                             .on_menu_event(|app, event| {
@@ -3244,7 +2963,6 @@ pub fn run() {
                                         }
                                     }
                                     "quit" => {
-                                        psynet::kill_proxy_on_exit();
                                         std::process::exit(0);
                                     }
                                     _ => {}
@@ -3284,17 +3002,12 @@ pub fn run() {
                             let _ = window.hide();
                         } else {
                             applog::event("exit: main window close requested — terminating application");
-                            psynet::kill_proxy_on_exit();
                             std::process::exit(0);
                         }
-                    } else if window.label() == "tracker_overlay" {
-                        api.prevent_close();
-                        let _ = window.hide();
                     }
                 }
                 tauri::WindowEvent::Destroyed => {
                     if window.label() == "main" {
-                        psynet::kill_proxy_on_exit();
                         std::process::exit(0);
                     }
                 }
@@ -3318,10 +3031,10 @@ pub fn run() {
             get_palette_status,
             apply_rich_palette,
             restore_rich_palette,
-            report_diagnostic,
-            check_for_updates,
+            disabled::report_diagnostic,
+            disabled::check_for_updates,
             get_build_info,
-            install_update,
+            disabled::install_update,
             get_swaps,
             delete_swap,
             presets::get_presets,
@@ -3331,7 +3044,7 @@ pub fn run() {
             presets::export_preset_code,
             presets::import_preset_code,
             presets::peek_preset_code,
-            presets::preset_download_missing_maps,
+            disabled::preset_download_missing_maps,
             presets::random_swap_plan,
             presets::apply_swap_plan,
             presets::get_swap_history,
@@ -3343,28 +3056,28 @@ pub fn run() {
             applog::get_logs_dir,
             applog::get_log_tail,
             applog::open_log_folder,
-            psynet::save_psynet_spoof,
-            psynet::get_psynet_spoof,
-            psynet::get_learned_identity,
-            psynet::get_psynet_status,
-            psynet::check_config_psynet,
-            psynet::ensure_psynet_hosts,
-            psynet::start_psynet_proxy,
-            psynet::stop_psynet_proxy,
-            psynet::restart_psynet_proxy,
-            psynet::is_rocket_league_running,
-            psynet::clear_rocket_league_cache,
-            psynet::get_psynet_config_json,
-            psynet::save_psynet_config_json,
-            psynet::get_proxy_dir_override,
-            psynet::save_proxy_dir,
-            psynet::delete_ca_certificates,
+            disabled::save_psynet_spoof,
+            disabled::get_psynet_spoof,
+            disabled::get_learned_identity,
+            disabled::get_psynet_status,
+            disabled::check_config_psynet,
+            disabled::ensure_psynet_hosts,
+            disabled::start_psynet_proxy,
+            disabled::stop_psynet_proxy,
+            disabled::restart_psynet_proxy,
+            disabled::is_rocket_league_running,
+            sync_palette_psynet_config,
+            disabled::clear_rocket_league_cache,
+            disabled::get_psynet_config_json,
+            disabled::save_psynet_config_json,
+            disabled::get_proxy_dir_override,
+            disabled::save_proxy_dir,
+            disabled::delete_ca_certificates,
             export_diagnostics,
             copy_to_clipboard,
             force_exit,
             open_external_url,
             reset_tagame_for_verify,
-            sync_palette_psynet_config,
             apply_tagame_swaps,
             restore_tagame_swaps,
             get_tagame_swapper_status,
@@ -3377,57 +3090,50 @@ pub fn run() {
             swap_custom_decal_to_donor,
             apply_custom_decal,
             features::get_features,
-            workshop::workshop_get_auth,
-            workshop::workshop_search_maps,
-            workshop::workshop_fetch_bakkes_maps,
-            workshop::workshop_fetch_bakkes_versions,
-            workshop::workshop_get_installed,
-            workshop::workshop_install_custom_map,
-            workshop::workshop_import_bakkes_zip,
-            workshop::workshop_install_map_from_url,
-            workshop::workshop_get_map_library,
-            workshop::workshop_install_from_library,
-            workshop::workshop_remove_from_library,
-            workshop::workshop_get_map_presets,
-            workshop::workshop_save_map_preset,
-            workshop::workshop_apply_map_preset,
-            workshop::workshop_delete_map_preset,
-            workshop::workshop_install_map,
-            workshop::workshop_restore,
-            workshop::workshop_set_map_thumbnail,
-            tracker::get_overlay_state,
-            tracker::get_connection_status,
-            tracker::reset_session,
-            tracker::update_player_skill,
-            tracker::tracker_set_playlist,
-            tracker::set_player_identity,
-            tracker::set_overlay_config,
-            tracker::set_click_through,
-            tracker::test_simulate_match,
-            tracker::tracker_open_overlay_window,
-            tracker::tracker_close_overlay_window,
-            tracker::tracker_set_overlay_locked,
-            tracker::tracker_position_overlay,
-            tracker::tracker_start_dragging,
-            tracker::tracker_move_overlay_by,
-            tracker::tracker_center_overlay,
-            tracker::tracker_load_session,
-            tracker::tracker_save_session,
-            tracker::tracker_ensure_stats_api,
-            tracker::tracker_set_overlay_size,
-            tracker::tracker_apply_scale_opacity,
+            disabled::workshop_get_auth,
+            disabled::workshop_search_maps,
+            disabled::workshop_fetch_bakkes_maps,
+            disabled::workshop_fetch_bakkes_versions,
+            disabled::workshop_get_installed,
+            disabled::workshop_install_custom_map,
+            disabled::workshop_import_bakkes_zip,
+            disabled::workshop_install_map_from_url,
+            disabled::workshop_get_map_library,
+            disabled::workshop_install_from_library,
+            disabled::workshop_remove_from_library,
+            disabled::workshop_get_map_presets,
+            disabled::workshop_save_map_preset,
+            disabled::workshop_apply_map_preset,
+            disabled::workshop_delete_map_preset,
+            disabled::workshop_install_map,
+            disabled::workshop_restore,
+            disabled::workshop_set_map_thumbnail,
+            disabled::get_overlay_state,
+            disabled::get_connection_status,
+            disabled::reset_session,
+            disabled::update_player_skill,
+            disabled::tracker_set_playlist,
+            disabled::set_player_identity,
+            disabled::set_overlay_config,
+            disabled::set_click_through,
+            disabled::test_simulate_match,
+            disabled::tracker_open_overlay_window,
+            disabled::tracker_close_overlay_window,
+            disabled::tracker_set_overlay_locked,
+            disabled::tracker_position_overlay,
+            disabled::tracker_start_dragging,
+            disabled::tracker_move_overlay_by,
+            disabled::tracker_center_overlay,
+            disabled::tracker_load_session,
+            disabled::tracker_save_session,
+            disabled::tracker_ensure_stats_api,
+            disabled::tracker_set_overlay_size,
+            disabled::tracker_apply_scale_opacity,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             applog::on_run_event(app_handle, &event);
-            match event {
-                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
-                    crate::proxy::stop_native_proxy(true);
-                    psynet::set_system_proxy_enabled(false);
-                    let _ = psynet::revert_config_hosts();
-                }
-                _ => {}
-            }
+            let _ = event;
         });
 }

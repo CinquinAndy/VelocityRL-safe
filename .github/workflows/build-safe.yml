@@ -1,0 +1,67 @@
+name: Build VelocityRL Safe
+
+# Builds the Windows NSIS installer from this repository's source on a GitHub-hosted runner.
+# No secrets, no signing keys, no diagnostic endpoint: what you download is exactly this commit.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend tooling
+        run: npm ci
+
+      - name: Guard - no certificates, keys or proxy left in the tree
+        shell: bash
+        run: |
+          set -e
+          if git ls-files | grep -Ei '\.(key|crt|crl|pem|pfx)$'; then echo "certificate or key file found"; exit 1; fi
+          if git ls-files | grep -Ei '(psynet_proxy|src-tauri/src/proxy\.rs|src-tauri/src/psynet\.rs|src-tauri/src/tracker/|src-tauri/src/workshop\.rs)'; then echo "proxy code found"; exit 1; fi
+          if grep -rEn 'certutil|drivers\\etc\\hosts|CertificateRevocation|tauri-plugin-updater|tauri_plugin_updater' src-tauri/src src-tauri/Cargo.toml; then echo "forbidden system change found"; exit 1; fi
+
+      - name: Build installer
+        env:
+          VRL_BUILD_NUMBER: ${{ github.run_number }}
+          VRL_BUILD_HASH: ${{ github.sha }}
+        run: npx tauri build --bundles nsis
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe
+          "| File | SHA-256 |" >> $env:GITHUB_STEP_SUMMARY
+          "|---|---|" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($f in $files) {
+            $hash = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLower()
+            "$hash  $($f.Name)" | Set-Content "$($f.FullName).sha256"
+            "| ``$($f.Name)`` | ``$hash`` |" >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VelocityRL-Safe-${{ github.run_number }}
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/nsis/*.sha256
+          if-no-files-found: error

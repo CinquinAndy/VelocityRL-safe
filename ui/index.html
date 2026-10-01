@@ -5,6 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>VelocityRL</title>
     <link rel="stylesheet" href="style.css">
+    <!-- VelocityRL Safe: features that relied on the PsyNet MITM proxy, the workshop downloader or
+         the upstream website are hidden; their backend commands are disabled. -->
+    <style id="velocityrl-safe">
+        .nav-item[data-tab="titles-tab"],
+        .nav-item[data-tab="customization-tab"],
+        .nav-item[data-tab="ranks-tab"],
+        .nav-item[data-tab="camera-tab"],
+        .nav-item[data-tab="maps-tab"],
+        .nav-item[data-tab="tracker-tab"],
+        #website-btn,
+        .card.spoof-card:has(#logo-spoof-enabled),
+        .card.spoof-card:has(#blog-spoof-enabled) { display: none !important; }
+    </style>
 </head>
 <body class="is-loading">
     <aside class="sidebar">
