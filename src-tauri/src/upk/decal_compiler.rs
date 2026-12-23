@@ -179,7 +179,8 @@ pub fn extract_and_parse_decal_zip(
                 let _ = std::fs::create_dir_all(p);
             }
             let mut outfile = std::fs::File::create(&outpath).map_err(|e| e.to_string())?;
-            let _ = std::io::copy(&mut file, &mut outfile);
+            std::io::copy(&mut file, &mut outfile)
+                .map_err(|e| format!("Failed to extract {}: {e}", outpath.display()))?;
         }
     }
 
@@ -494,6 +495,33 @@ fn rgb888_to_rgb565(r: u8, g: u8, b: u8) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file stored with a method this build cannot read must fail the import, not leave an empty texture.
+    #[test]
+    fn refuses_a_decal_archive_it_cannot_decompress() {
+        use std::io::Write;
+
+        let root = std::env::temp_dir().join(format!("velocityrl-decal-method-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("decal.json", opts.compression_method(zip::CompressionMethod::Stored)).unwrap();
+        zip.write_all(br#"{"Test":{"BodyID":4284,"SkinID":0,"Body":{"Diffuse":"skin.png","Skin":"","Normal":""}}}"#)
+            .unwrap();
+        zip.start_file("skin.png", opts.compression_method(zip::CompressionMethod::Deflated)).unwrap();
+        zip.write_all(b"texture").unwrap();
+        let mut bytes = zip.finish().unwrap().into_inner();
+        // Method 8 (Deflate) becomes 14 (LZMA) in the central directory entry of skin.png.
+        let central = bytes.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();
+        assert_eq!(bytes[central + 10], 8);
+        bytes[central + 10] = 14;
+
+        let result = extract_and_parse_decal_zip(&bytes, &root);
+
+        assert!(result.is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// A decal archive is extracted with its folders, and an entry that points outside of the
     /// destination is skipped instead of being written.
