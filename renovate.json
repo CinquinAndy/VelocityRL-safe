@@ -1,6 +1,49 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:recommended"
+  "extends": ["config:recommended"],
+  "minimumReleaseAge": "1 day",
+  "internalChecksFilter": "strict",
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "minimumReleaseAge": null,
+    "addLabels": ["security"]
+  },
+  "packageRules": [
+    {
+      "description": "Minor and patch of a package at 1.0 or above: merged alone, after 1 day and once the Windows build and the tests are green. No limit on open pull requests, so that those waiting for a review never block them.",
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchCurrentVersion": "!/^v?0/",
+      "automerge": true,
+      "prConcurrentLimit": 0,
+      "automergeType": "pr",
+      "automergeStrategy": "squash"
+    },
+    {
+      "description": "0.x package: only a patch is merged alone. A 0.x minor may break, it waits for a review.",
+      "matchUpdateTypes": ["patch"],
+      "matchCurrentVersion": "/^v?0/",
+      "automerge": true,
+      "prConcurrentLimit": 0,
+      "automergeType": "pr",
+      "automergeStrategy": "squash"
+    },
+    {
+      "description": "Never merge a major version or a replacement alone.",
+      "matchUpdateTypes": ["major", "replacement"],
+      "automerge": false,
+      "addLabels": ["major"]
+    },
+    {
+      "description": "Tauri: each npm package and its crate move in the same PR, the CLI refuses to build when their minor versions differ.",
+      "matchPackageNames": ["@tauri-apps/**", "tauri", "tauri-build", "tauri-plugin-*"],
+      "groupName": "tauri"
+    },
+    {
+      "description": "Tauri crates: also raise the version written in Cargo.toml, a lock-only update fails on a minor.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["tauri", "tauri-build", "tauri-plugin-*"],
+      "rangeStrategy": "bump"
+    }
   ]
 }
