@@ -6,7 +6,12 @@ name: Build VelocityRL Safe
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -39,6 +44,10 @@ jobs:
           if git ls-files | grep -Ei '\.(key|crt|crl|pem|pfx)$'; then echo "certificate or key file found"; exit 1; fi
           if git ls-files | grep -Ei '(psynet_proxy|src-tauri/src/proxy\.rs|src-tauri/src/psynet\.rs|src-tauri/src/tracker/|src-tauri/src/workshop\.rs)'; then echo "proxy code found"; exit 1; fi
           if grep -rEn 'certutil|drivers\\etc\\hosts|CertificateRevocation|tauri-plugin-updater|tauri_plugin_updater' src-tauri/src src-tauri/Cargo.toml; then echo "forbidden system change found"; exit 1; fi
+
+      - name: Tests
+        working-directory: src-tauri
+        run: cargo test --lib --locked
 
       - name: Build installer
         env:
