@@ -2478,7 +2478,7 @@ async fn export_diagnostics(app: tauri::AppHandle) -> Result<String, String> {
     let zip_file = fs::File::create(&zip_path).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipWriter::new(zip_file);
     let opts =
-        zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
     let add_file = |zip: &mut zip::ZipWriter<std::fs::File>, name: &str, path: &Path| {
         let read_result = fs::read(path).or_else(|_| {
