@@ -11,18 +11,20 @@
   },
   "packageRules": [
     {
-      "description": "Minor and patch of a package at 1.0 or above: merged alone, after 1 day and once the Windows build and the tests are green.",
+      "description": "Minor and patch of a package at 1.0 or above: merged alone, after 1 day and once the Windows build and the tests are green. No limit on open pull requests, so that those waiting for a review never block them.",
       "matchUpdateTypes": ["minor", "patch"],
-      "matchCurrentVersion": "!/^0/",
+      "matchCurrentVersion": "!/^v?0/",
       "automerge": true,
+      "prConcurrentLimit": 0,
       "automergeType": "pr",
       "automergeStrategy": "squash"
     },
     {
       "description": "0.x package: only a patch is merged alone. A 0.x minor may break, it waits for a review.",
       "matchUpdateTypes": ["patch"],
-      "matchCurrentVersion": "/^0/",
+      "matchCurrentVersion": "/^v?0/",
       "automerge": true,
+      "prConcurrentLimit": 0,
       "automergeType": "pr",
       "automergeStrategy": "squash"
     },
