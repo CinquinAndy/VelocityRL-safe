@@ -172,7 +172,7 @@ pub fn extract_and_parse_decal_zip(
             None => continue,
         };
 
-        if file.name().ends_with('/') {
+        if file.is_dir() {
             let _ = std::fs::create_dir_all(&outpath);
         } else {
             if let Some(p) = outpath.parent() {
@@ -494,6 +494,37 @@ fn rgb888_to_rgb565(r: u8, g: u8, b: u8) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A decal archive is extracted with its folders, and an entry that points outside of the
+    /// destination is skipped instead of being written.
+    #[test]
+    fn extracts_a_decal_archive_and_skips_a_path_outside_of_it() {
+        use std::io::Write;
+
+        let root = std::env::temp_dir().join(format!("velocityrl-decal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dest = root.join("extract");
+
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        zip.add_directory("decal/", opts).unwrap();
+        zip.start_file("decal/decal.json", opts).unwrap();
+        zip.write_all(br#"{"Test Fennec":{"BodyID":4284,"SkinID":0,"Body":{"Diffuse":"skin.png","Skin":"","Normal":""}}}"#)
+            .unwrap();
+        zip.start_file("../escaped.txt", opts).unwrap();
+        zip.write_all(b"outside").unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+
+        let parsed = extract_and_parse_decal_zip(&bytes, &dest).unwrap();
+
+        assert_eq!(parsed.decal_name, "Test Fennec");
+        assert_eq!(parsed.car_id, 4284);
+        assert!(dest.join("decal").is_dir());
+        assert!(dest.join("decal/decal.json").is_file());
+        assert!(!root.join("escaped.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn test_parse_alphaconsole_json_schema() {
