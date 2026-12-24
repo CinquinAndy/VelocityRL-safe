@@ -138,9 +138,9 @@ fn sign_preset_payload(payload: &[u8]) -> Vec<u8> {
 }
 
 fn generate_preset_uuid() -> String {
-    use rand::Rng;
-    let mut rng = rand::thread_rng();
-    (0..8).map(|_| format!("{:x}", rng.gen_range(0..16))).collect()
+    use rand::RngExt;
+    let mut rng = rand::rng();
+    (0..8).map(|_| format!("{:x}", rng.random_range(0..16))).collect()
 }
 
 #[tauri::command]
@@ -578,10 +578,10 @@ pub async fn random_swap_plan(
     app: tauri::AppHandle,
     owned_ids: Vec<i32>,
 ) -> Result<Vec<SwapEntry>, String> {
-    use rand::seq::SliceRandom;
+    use rand::seq::IndexedRandom;
     let items = crate::get_items(app.clone(), None).await?;
     let swappable: Vec<&crate::Item> = items.iter().filter(|i| !crate::is_non_swappable(i)).collect();
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     let categories: [(&str, i32); 7] = [
         ("body", 23),
