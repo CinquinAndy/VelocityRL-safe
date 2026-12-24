@@ -31,8 +31,8 @@ cipher = { version = "0.5", features = ["block-padding"] }
 flate2 = "1.0"
 # deflate-flate2 and not deflate: the latter would also switch flate2 to zlib-rs for the whole app.
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
-hmac = "0.12"
-sha2 = "0.10"
+hmac = "0.13"
+sha2 = "0.11"
 sha1 = "0.10"
 rand = "0.8"
 base64 = { version = "0.23", features = [] }
