@@ -34,7 +34,7 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate-flate
 hmac = "0.12"
 sha2 = "0.10"
 sha1 = "0.10"
-rand = "0.8"
+rand = "0.10"
 base64 = { version = "0.23", features = [] }
 chrono = { version = "0.4", features = ["serde"] }
 ctrlc = "3"
