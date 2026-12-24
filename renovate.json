@@ -35,6 +35,11 @@
       "addLabels": ["major"]
     },
     {
+      "description": "Never merge upload-artifact alone: its step is skipped on a pull request, so a green check does not test it.",
+      "matchPackageNames": ["actions/upload-artifact"],
+      "automerge": false
+    },
+    {
       "description": "Tauri: each npm package and its crate move in the same PR, the CLI refuses to build when their minor versions differ.",
       "matchPackageNames": ["@tauri-apps/**", "tauri", "tauri-build", "tauri-plugin-*"],
       "groupName": "tauri"
