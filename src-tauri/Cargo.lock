@@ -5131,7 +5131,7 @@ name = "velocity-rl"
 version = "2.1.0"
 dependencies = [
  "aes",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "cipher",
  "ctrlc",
