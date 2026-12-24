@@ -6,8 +6,7 @@
  * unauthorized rebranding or stripping of this copyright notice is strictly prohibited.
  */
 use aes::Aes256;
-use aes::cipher::generic_array::GenericArray;
-use aes::cipher::KeyInit;
+use aes::cipher::{Array, KeyInit};
 
 fn i32_le(buf: &[u8], off: usize) -> Option<i32> {
     buf.get(off..off + 4)
@@ -22,26 +21,22 @@ fn i64_le(buf: &[u8], off: usize) -> Option<i64> {
 }
 
 pub fn decrypt_ecb(key: &[u8; 32], data: &[u8]) -> Vec<u8> {
-    use aes::cipher::BlockDecrypt;
-    let cipher = Aes256::new(GenericArray::from_slice(key));
+    use aes::cipher::BlockCipherDecrypt;
+    let cipher = Aes256::new(&Array(*key));
     let mut buf = data.to_vec();
-    for chunk in buf.chunks_exact_mut(16) {
-        let block = GenericArray::from_mut_slice(chunk);
-        cipher.decrypt_block(block);
-    }
+    let (blocks, _) = Array::slice_as_chunks_mut(&mut buf);
+    cipher.decrypt_blocks(blocks);
     buf
 }
 
 pub fn encrypt_ecb(key: &[u8; 32], data: &[u8]) -> Vec<u8> {
-    use aes::cipher::BlockEncrypt;
-    let cipher = Aes256::new(GenericArray::from_slice(key));
+    use aes::cipher::BlockCipherEncrypt;
+    let cipher = Aes256::new(&Array(*key));
     let mut buf = data.to_vec();
     let pad = (16 - buf.len() % 16) % 16;
     buf.extend(std::iter::repeat(0u8).take(pad));
-    for chunk in buf.chunks_exact_mut(16) {
-        let block = GenericArray::from_mut_slice(chunk);
-        cipher.encrypt_block(block);
-    }
+    let (blocks, _) = Array::slice_as_chunks_mut(&mut buf);
+    cipher.encrypt_blocks(blocks);
     buf
 }
 
