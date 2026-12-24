@@ -7,7 +7,7 @@
  */
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine as _;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::fs;
@@ -138,9 +138,9 @@ fn sign_preset_payload(payload: &[u8]) -> Vec<u8> {
 }
 
 fn generate_preset_uuid() -> String {
-    use rand::Rng;
-    let mut rng = rand::thread_rng();
-    (0..8).map(|_| format!("{:x}", rng.gen_range(0..16))).collect()
+    use rand::RngExt;
+    let mut rng = rand::rng();
+    (0..8).map(|_| format!("{:x}", rng.random_range(0..16))).collect()
 }
 
 #[tauri::command]
@@ -578,10 +578,10 @@ pub async fn random_swap_plan(
     app: tauri::AppHandle,
     owned_ids: Vec<i32>,
 ) -> Result<Vec<SwapEntry>, String> {
-    use rand::seq::SliceRandom;
+    use rand::seq::IndexedRandom;
     let items = crate::get_items(app.clone(), None).await?;
     let swappable: Vec<&crate::Item> = items.iter().filter(|i| !crate::is_non_swappable(i)).collect();
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     let categories: [(&str, i32); 7] = [
         ("body", 23),
@@ -830,5 +830,67 @@ mod tests {
         let res = parse_code(&code);
         assert!(res.is_err(), "Must reject preset with >50 swaps");
         assert!(res.unwrap_err().contains("contains more than 50 swaps"));
+    }
+
+    // Fixed vectors, checked against an independent implementation (OpenSSL). They must never change:
+    // a share code made by one version of the app has to be accepted by the next one.
+    const CODE_14_SLOTS: &str = "vBAMAAAAHQYDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJOl1MLjN2asovCJcw-uDlg";
+    const CODE_JSON: &str = "1.eyJ2IjoxLCJuYW1lIjoiRml4ZWQiLCJzd2FwcyI6W10sIm1hcHMiOltdLCJhY3RpdmVfbWFwX2lkIjoibTEifQ.sDevRDnoi0ID2rygTzbQuNA8dPR9mcUjmW7fTI7oASQ";
+    const CODE_ZLIB: &str = "z.eJyrVipTsjLUUcpLzE1VslJyy6xITVHSUSouTywoVrKKjtVRyoWzEpNLMstS43MTC-IzU5SslHINlWoBekEUEQ.MEPn2fRdH4WFoObd2AZ6LmMsDXl_7NovNsSPWxzunRY";
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn signature_gives_fixed_bytes() {
+        let bytes: Vec<u8> = (0..200).map(|i| i as u8).collect();
+        assert_eq!(hex(&sign_preset_payload(&[])), "add8a90e8b9b105b068b4eed38558081dc4bee04bcdcb2a1768d8ee71e8d278c");
+        assert_eq!(hex(&sign_preset_payload(&bytes[..42])), "b6bc49c12f195ff038fa60e0cb0c48529b3f2319250c1753b889b387bebd70bb");
+        assert_eq!(hex(&sign_preset_payload(&bytes)), "9118195aaf43de70ecdb0204aa567f542e68a7ad3ea2b45ff46e8d5c83928937");
+    }
+
+    #[test]
+    fn sha1_and_sha256_give_fixed_bytes() {
+        use sha1::Digest as _;
+        assert_eq!(hex(&sha1::Sha1::digest(b"VelocityRL")), "0f8a0c8fdba21041b3094884d5c4140c50b3301e");
+        assert_eq!(hex(&Sha256::digest(b"VelocityRL")), "93e0a235e02d6fa38e43e00309813469ad2c0f0737564df72cd8b2887a2098c7");
+    }
+
+    #[test]
+    fn share_codes_stay_the_same() {
+        let (_, swaps, _, _) = parse_code(CODE_14_SLOTS).expect("14-slot code");
+        let ids: Vec<(i32, i32)> = swaps.iter().map(|s| (s.wanted_id, s.paint_id)).collect();
+        assert_eq!(ids, [(4284, 12), (1565, 3)]);
+        assert_eq!(encode_14slot_binary(&swaps), CODE_14_SLOTS);
+
+        for code in [CODE_JSON, CODE_ZLIB] {
+            let (name, swaps, maps, active_map_id) = parse_code(code).expect("signed code");
+            assert_eq!(name, "Fixed");
+            assert!(swaps.is_empty() && maps.is_empty());
+            assert_eq!(active_map_id.as_deref(), Some("m1"));
+        }
+    }
+
+    #[test]
+    fn a_modified_share_code_is_rejected() {
+        for code in [CODE_14_SLOTS, CODE_JSON, CODE_ZLIB] {
+            let mut bytes = code.as_bytes().to_vec();
+            let i = bytes.len() - 10;
+            bytes[i] = if bytes[i] == b'A' { b'B' } else { b'A' };
+            let changed = String::from_utf8(bytes).unwrap();
+            assert!(parse_code(&changed).is_err(), "{changed}");
+        }
+    }
+
+    #[test]
+    fn preset_ids_are_8_varied_hex_digits() {
+        let ids: Vec<String> = (0..200).map(|_| generate_preset_uuid()).collect();
+        for id in &ids {
+            assert_eq!(id.len(), 8);
+            assert!(id.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')), "{id}");
+        }
+        let digits: std::collections::HashSet<char> = ids.iter().flat_map(|id| id.chars()).collect();
+        assert_eq!(digits.len(), 16);
     }
 }

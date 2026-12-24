@@ -6,8 +6,7 @@
  * unauthorized rebranding or stripping of this copyright notice is strictly prohibited.
  */
 use aes::Aes256;
-use aes::cipher::generic_array::GenericArray;
-use aes::cipher::KeyInit;
+use aes::cipher::{Array, KeyInit};
 
 fn i32_le(buf: &[u8], off: usize) -> Option<i32> {
     buf.get(off..off + 4)
@@ -22,26 +21,22 @@ fn i64_le(buf: &[u8], off: usize) -> Option<i64> {
 }
 
 pub fn decrypt_ecb(key: &[u8; 32], data: &[u8]) -> Vec<u8> {
-    use aes::cipher::BlockDecrypt;
-    let cipher = Aes256::new(GenericArray::from_slice(key));
+    use aes::cipher::BlockCipherDecrypt;
+    let cipher = Aes256::new(&Array(*key));
     let mut buf = data.to_vec();
-    for chunk in buf.chunks_exact_mut(16) {
-        let block = GenericArray::from_mut_slice(chunk);
-        cipher.decrypt_block(block);
-    }
+    let (blocks, _) = Array::slice_as_chunks_mut(&mut buf);
+    cipher.decrypt_blocks(blocks);
     buf
 }
 
 pub fn encrypt_ecb(key: &[u8; 32], data: &[u8]) -> Vec<u8> {
-    use aes::cipher::BlockEncrypt;
-    let cipher = Aes256::new(GenericArray::from_slice(key));
+    use aes::cipher::BlockCipherEncrypt;
+    let cipher = Aes256::new(&Array(*key));
     let mut buf = data.to_vec();
     let pad = (16 - buf.len() % 16) % 16;
     buf.extend(std::iter::repeat(0u8).take(pad));
-    for chunk in buf.chunks_exact_mut(16) {
-        let block = GenericArray::from_mut_slice(chunk);
-        cipher.encrypt_block(block);
-    }
+    let (blocks, _) = Array::slice_as_chunks_mut(&mut buf);
+    cipher.encrypt_blocks(blocks);
     buf
 }
 
@@ -140,4 +135,69 @@ pub fn find_valid_key_relaxed(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Fixed vectors, checked against an independent implementation (OpenSSL). They must never change:
+    // files encrypted by one version of the app have to be read by the next one.
+    const ENCRYPTED_48: &str = "ae5bf9ddaad53f23deb4efae9db72462c6e8b0d060f9d45d8e1247da4ab53f5020561f706e58c3608ff892631b6a6ac8";
+    const ENCRYPTED_20_PADDED: &str = "ae5bf9ddaad53f23deb4efae9db724629e0691a16cbc430e26c4bb54dad010d4";
+
+    fn key() -> [u8; 32] {
+        std::array::from_fn(|i| i as u8)
+    }
+
+    fn plain(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i * 7 + 3) as u8).collect()
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn aes256_matches_the_fips_197_vector() {
+        let block: Vec<u8> = (0..16).map(|i| i * 0x11).collect();
+        let encrypted = encrypt_ecb(&key(), &block);
+        assert_eq!(hex(&encrypted), "8ea2b7ca516745bfeafc49904b496089");
+        assert_eq!(decrypt_ecb(&key(), &encrypted), block);
+    }
+
+    #[test]
+    fn encrypt_and_decrypt_give_fixed_bytes() {
+        let encrypted = encrypt_ecb(&key(), &plain(48));
+        assert_eq!(hex(&encrypted), ENCRYPTED_48);
+        assert_eq!(decrypt_ecb(&key(), &encrypted), plain(48));
+        assert!(encrypt_ecb(&key(), &[]).is_empty());
+        assert!(decrypt_ecb(&key(), &[]).is_empty());
+    }
+
+    #[test]
+    fn encrypt_pads_the_last_block_with_zeros() {
+        let encrypted = encrypt_ecb(&key(), &plain(20));
+        assert_eq!(hex(&encrypted), ENCRYPTED_20_PADDED);
+        let mut padded = plain(20);
+        padded.resize(32, 0);
+        assert_eq!(decrypt_ecb(&key(), &encrypted), padded);
+    }
+
+    #[test]
+    fn decrypt_leaves_an_incomplete_last_block_untouched() {
+        let mut data = encrypt_ecb(&key(), &plain(16));
+        data.extend_from_slice(&[1, 2, 3, 4, 5]);
+        let decrypted = decrypt_ecb(&key(), &data);
+        assert_eq!(&decrypted[..16], &plain(16)[..]);
+        assert_eq!(&decrypted[16..], &[1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn many_blocks_match_single_blocks() {
+        let data = plain(16 * 67);
+        let one_by_one: Vec<u8> = data.chunks(16).flat_map(|b| encrypt_ecb(&key(), b)).collect();
+        assert_eq!(encrypt_ecb(&key(), &data), one_by_one);
+        assert_eq!(decrypt_ecb(&key(), &one_by_one), data);
+    }
 }
