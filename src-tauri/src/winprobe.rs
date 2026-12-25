@@ -473,7 +473,7 @@ pub fn is_elevated() -> bool {
 pub fn flush_dns_cache() -> bool {
     #[link(name = "dnsapi")]
     extern "system" {
-        fn DnsFlushResolverCache() -> windows_sys::Win32::Foundation::BOOL;
+        fn DnsFlushResolverCache() -> windows_sys::core::BOOL;
     }
     unsafe { DnsFlushResolverCache() != 0 }
 }
