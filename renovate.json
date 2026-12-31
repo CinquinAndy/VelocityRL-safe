@@ -1,6 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
+  "timezone": "Europe/Paris",
   "minimumReleaseAge": "1 day",
   "internalChecksFilter": "strict",
   "osvVulnerabilityAlerts": true,
@@ -8,6 +9,16 @@
     "enabled": true,
     "minimumReleaseAge": null,
     "addLabels": ["security"]
+  },
+  "lockFileMaintenance": {
+    "description": "Weekly refresh of package-lock.json, indirect packages included, merged alone once the checks are green: nothing else updates them. All Monday and outside the pull request limits: Renovate runs every 4 hours and creates this refresh last, so with the default slot (before 4 am) or 2 pull requests already opened in the hour it would miss its week. It has no release date: timestamp-optional keeps its delay check from waiting forever, and Renovate gives npm the same day of waiting.",
+    "enabled": true,
+    "schedule": ["* * * * 1"],
+    "prHourlyLimit": 0,
+    "prConcurrentLimit": 0,
+    "minimumReleaseAge": "1 day",
+    "minimumReleaseAgeBehaviour": "timestamp-optional",
+    "automerge": true
   },
   "packageRules": [
     {
@@ -49,6 +60,13 @@
       "matchManagers": ["cargo"],
       "matchPackageNames": ["tauri", "tauri-build", "tauri-plugin-*"],
       "rangeStrategy": "bump"
+    },
+    {
+      "description": "Weekly refresh of Cargo.lock: cargo has no release delay, a crate published minutes ago could come in. A pull request of its own, read by a person.",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "branchTopic": "lock-file-maintenance-cargo",
+      "automerge": false
     }
   ]
 }
